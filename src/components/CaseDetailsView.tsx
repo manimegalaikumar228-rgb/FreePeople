@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   AccountStatus,
+  AiQuotaStatus,
   CaseRecord,
   CaseStatus,
   MediatorDecision,
@@ -25,6 +26,12 @@ import type {
   TeamMember,
 } from '../types/case';
 import { ACCOUNT_STATUSES, CASE_STATUSES, PLATFORMS } from '../types/case';
+import {
+  AiRequestError,
+  getAiLimitNotice,
+  isAiExhausted,
+  postAiJson,
+} from '../utils/aiClient';
 import {
   EscalatedFlag,
   StatusBadge,
@@ -36,6 +43,8 @@ interface CaseDetailsViewProps {
   caseRecord: CaseRecord;
   teamRoster: TeamMember[];
   activeUser: TeamMember;
+  aiQuota: AiQuotaStatus | null;
+  onQuotaUpdate: (quota: AiQuotaStatus) => void;
   onBack: () => void;
   onReassign: (caseId: string, nextWorkerId: string) => void;
   onOpenOutreach: (mode: 'request_evidence' | 'contact_platform') => void;
@@ -57,6 +66,8 @@ export const CaseDetailsView: React.FC<CaseDetailsViewProps> = ({
   caseRecord,
   teamRoster,
   activeUser,
+  aiQuota,
+  onQuotaUpdate,
   onBack,
   onReassign,
   onOpenOutreach,
@@ -71,6 +82,8 @@ export const CaseDetailsView: React.FC<CaseDetailsViewProps> = ({
 }) => {
   const isAdmin = activeUser.role === 'Admin';
   const assignedWorker = teamRoster.find((m) => m.id === caseRecord.assignedToId);
+  const aiExhausted = isAiExhausted(aiQuota);
+  const limitNotice = getAiLimitNotice(aiQuota);
 
   // Modals & local UI state
   const [reassignOpen, setReassignOpen] = useState(false);
@@ -128,23 +141,23 @@ export const CaseDetailsView: React.FC<CaseDetailsViewProps> = ({
   }, [caseRecord]);
 
   const handleGenerateSummary = async () => {
+    if (aiExhausted) return;
     setSummaryLoading(true);
     setSummaryError(null);
     try {
-      const res = await fetch('/api/ai/summarize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postAiJson<{ summary: string; quota?: AiQuotaStatus }>(
+        '/api/ai/summarize',
+        {
           caseRecord,
           assignedWorkerName: assignedWorker?.name ?? 'Unassigned',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to generate AI case summary.');
-      }
+        }
+      );
+      if (data.quota) onQuotaUpdate(data.quota);
       onSaveAiSummary(caseRecord.id, data.summary);
     } catch (err) {
+      if (err instanceof AiRequestError && err.quota) {
+        onQuotaUpdate(err.quota);
+      }
       setSummaryError(
         err instanceof Error ? err.message : 'Unable to connect to Gemini AI service.'
       );
@@ -366,9 +379,10 @@ export const CaseDetailsView: React.FC<CaseDetailsViewProps> = ({
               </div>
               <button
                 type="button"
-                disabled={summaryLoading}
+                disabled={summaryLoading || aiExhausted}
+                title={limitNotice ?? undefined}
                 onClick={handleGenerateSummary}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
               >
                 <RefreshCw
                   className={`h-3 w-3 ${summaryLoading ? 'animate-spin' : ''}`}
@@ -383,7 +397,13 @@ export const CaseDetailsView: React.FC<CaseDetailsViewProps> = ({
               </button>
             </div>
 
-            {summaryError && (
+            {limitNotice && (
+              <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 break-words overflow-hidden leading-relaxed">
+                {limitNotice}
+              </div>
+            )}
+
+            {summaryError && !limitNotice && (
               <div className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 break-words overflow-hidden leading-relaxed">
                 {summaryError}
               </div>

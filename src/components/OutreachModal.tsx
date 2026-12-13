@@ -1,13 +1,26 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { X, RefreshCw, Send, Sparkles, AlertCircle } from 'lucide-react';
-import type { CaseRecord, OutreachTone, TeamMember } from '../types/case';
+import type {
+  AiQuotaStatus,
+  CaseRecord,
+  OutreachTone,
+  TeamMember,
+} from '../types/case';
 import { PLATFORM_CONTACT_EMAILS } from '../types/case';
+import {
+  AiRequestError,
+  getAiLimitNotice,
+  isAiExhausted,
+  postAiJson,
+} from '../utils/aiClient';
 
 interface OutreachModalProps {
   open: boolean;
   mode: 'request_evidence' | 'contact_platform';
   caseRecord: CaseRecord;
   activeUser: TeamMember;
+  aiQuota: AiQuotaStatus | null;
+  onQuotaUpdate: (quota: AiQuotaStatus) => void;
   onClose: () => void;
   onSend: (payload: {
     to: string;
@@ -28,6 +41,8 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
   mode,
   caseRecord,
   activeUser,
+  aiQuota,
+  onQuotaUpdate,
   onClose,
   onSend,
 }) => {
@@ -46,29 +61,32 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const aiExhausted = isAiExhausted(aiQuota);
+  const limitNotice = getAiLimitNotice(aiQuota);
+
   const generateDraft = useCallback(
     async (selectedTone: OutreachTone) => {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/ai/draft-outreach', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            caseRecord,
-            mode,
-            tone: selectedTone,
-            senderName: activeUser.name,
-            senderRole: activeUser.role,
-          }),
+        const data = await postAiJson<{
+          subject: string;
+          body: string;
+          quota?: AiQuotaStatus;
+        }>('/api/ai/draft-outreach', {
+          caseRecord,
+          mode,
+          tone: selectedTone,
+          senderName: activeUser.name,
+          senderRole: activeUser.role,
         });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || 'Failed to generate AI draft.');
-        }
+        if (data.quota) onQuotaUpdate(data.quota);
         setSubject(data.subject ?? '');
         setBody(data.body ?? '');
       } catch (err) {
+        if (err instanceof AiRequestError && err.quota) {
+          onQuotaUpdate(err.quota);
+        }
         setError(
           err instanceof Error ? err.message : 'Unable to reach Gemini AI service.'
         );
@@ -76,7 +94,7 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
         setLoading(false);
       }
     },
-    [caseRecord, mode, activeUser.name, activeUser.role]
+    [caseRecord, mode, activeUser.name, activeUser.role, onQuotaUpdate]
   );
 
   useEffect(() => {
@@ -91,16 +109,30 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
         : PLATFORM_CONTACT_EMAILS[caseRecord.platform]
     );
     setTone(initialTone);
+    setError(null);
+    if (aiExhausted) {
+      setSubject(
+        `[${caseRecord.id}] ${
+          mode === 'request_evidence'
+            ? `Additional Evidence Request — ${caseRecord.platform}`
+            : `User-Rights Review Notice — ${caseRecord.complainantName}`
+        }`
+      );
+      setBody('');
+      return;
+    }
     setSubject('');
     setBody('');
     generateDraft(initialTone);
-  }, [open, mode, caseRecord, generateDraft]);
+  }, [open, mode, caseRecord, aiExhausted, generateDraft]);
 
   if (!open) return null;
 
   const handleToneChange = (nextTone: OutreachTone) => {
     setTone(nextTone);
-    generateDraft(nextTone);
+    if (!aiExhausted) {
+      generateDraft(nextTone);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -139,7 +171,16 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
-          {error && (
+          {limitNotice && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 overflow-hidden">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+              <div className="min-w-0 flex-1 break-words">
+                <p className="font-medium leading-relaxed break-words">{limitNotice}</p>
+              </div>
+            </div>
+          )}
+
+          {error && !limitNotice && (
             <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800 overflow-hidden">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1 break-words">
@@ -159,9 +200,9 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
                 <button
                   key={t}
                   type="button"
-                  disabled={loading}
+                  disabled={loading || aiExhausted}
                   onClick={() => handleToneChange(t)}
-                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 ${
                     tone === t
                       ? 'border-slate-900 bg-slate-900 text-white'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -174,9 +215,10 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
 
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || aiExhausted}
+              title={limitNotice ?? undefined}
               onClick={() => generateDraft(tone)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
               <span>{loading ? 'Drafting...' : 'Regenerate'}</span>

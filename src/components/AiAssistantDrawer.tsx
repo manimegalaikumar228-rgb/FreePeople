@@ -1,6 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Sparkles, Send, Trash2, AlertCircle } from 'lucide-react';
-import type { CaseRecord, TeamMember } from '../types/case';
+import type { AiQuotaStatus, CaseRecord, TeamMember } from '../types/case';
+import {
+  AiRequestError,
+  getAiLimitNotice,
+  isAiExhausted,
+  postAiJson,
+} from '../utils/aiClient';
 
 interface AiAssistantDrawerProps {
   open: boolean;
@@ -8,6 +14,8 @@ interface AiAssistantDrawerProps {
   cases: CaseRecord[];
   teamRoster: TeamMember[];
   activeUser: TeamMember;
+  aiQuota: AiQuotaStatus | null;
+  onQuotaUpdate: (quota: AiQuotaStatus) => void;
   onSelectCase: (caseId: string) => void;
 }
 
@@ -30,12 +38,17 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   cases,
   teamRoster,
   activeUser,
+  aiQuota,
+  onQuotaUpdate,
   onSelectCase,
 }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const aiExhausted = isAiExhausted(aiQuota);
+  const limitNotice = getAiLimitNotice(aiQuota);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -45,7 +58,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
 
   const sendQuery = async (questionText: string) => {
     const trimmed = questionText.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || loading || aiExhausted) return;
 
     const userMsg: ChatMessage = {
       id: `m-${Date.now()}-u`,
@@ -59,21 +72,17 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
     setLoading(true);
 
     try {
-      const res = await fetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postAiJson<{ answer: string; quota?: AiQuotaStatus }>(
+        '/api/ai/assistant',
+        {
           question: trimmed,
           cases,
           teamRoster,
           activeUser,
           history: nextHistory.filter((m) => !m.isError),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to query AI Case Assistant.');
-      }
+        }
+      );
+      if (data.quota) onQuotaUpdate(data.quota);
 
       setMessages((prev) => [
         ...prev,
@@ -84,6 +93,9 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
         },
       ]);
     } catch (err) {
+      if (err instanceof AiRequestError && err.quota) {
+        onQuotaUpdate(err.quota);
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -145,7 +157,16 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
               </h2>
               <p className="text-[11px] text-slate-500">
                 Live context: <span className="font-mono tabular-nums">{cases.length}</span>{' '}
-                cases in workspace
+                cases
+                {aiQuota && aiQuota.configured && (
+                  <>
+                    {' · '}
+                    <span className="font-mono tabular-nums">
+                      {aiQuota.remainingVisitor}/{aiQuota.visitorLimit}
+                    </span>{' '}
+                    demo requests left
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -172,6 +193,16 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
           </div>
         </div>
 
+        {/* Limit / Missing-Key Banner */}
+        {limitNotice && (
+          <div className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-xs text-amber-900">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+              <p className="leading-relaxed break-words">{limitNotice}</p>
+            </div>
+          </div>
+        )}
+
         {/* Message Stream */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {messages.length === 0 ? (
@@ -189,8 +220,9 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                   <button
                     key={prompt}
                     type="button"
+                    disabled={loading || aiExhausted}
                     onClick={() => sendQuery(prompt)}
-                    className="block w-full rounded-md border border-slate-200 bg-white px-3.5 py-2.5 text-left text-xs font-medium text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50"
+                    className="block w-full rounded-md border border-slate-200 bg-white px-3.5 py-2.5 text-left text-xs font-medium text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {prompt}
                   </button>
@@ -248,6 +280,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
             <textarea
               rows={2}
               value={input}
+              disabled={aiExhausted}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -255,13 +288,17 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                   sendQuery(input);
                 }
               }}
-              placeholder="Ask about escalated cases, platform trends, or team caseloads..."
-              className="flex-1 resize-none rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
+              placeholder={
+                aiExhausted
+                  ? 'Demo AI limit reached — manual case operations remain active.'
+                  : 'Ask about escalated cases, platform trends, or team caseloads...'
+              }
+              className="flex-1 resize-none rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
             />
             <button
               type="submit"
-              disabled={!input.trim() || loading}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 shrink-0"
+              disabled={!input.trim() || loading || aiExhausted}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-slate-900 text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 shrink-0"
               aria-label="Send message"
             >
               <Send className="h-3.5 w-3.5" />

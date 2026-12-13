@@ -136,3 +136,12 @@ export const PLATFORM_CONTACT_EMAILS: Record<SnsPlatform, string> = {
   WhatsApp: 'escalations@support.whatsapp.com',
   Facebook: 'oversight-escalations@fb.com',
 };
+
+export interface AiQuotaStatus {
+  configured: boolean;
+  remainingVisitor: number;
+  visitorLimit: number;
+  remainingDaily: number;
+  dailyLimit: number;
+  exhaustedReason: 'none' | 'api_key_missing' | 'visitor_limit' | 'daily_limit';
+}

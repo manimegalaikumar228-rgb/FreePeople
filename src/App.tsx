@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Menu, ShieldCheck } from 'lucide-react';
 import type {
+  AiQuotaStatus,
   AppView,
   CaseRecord,
   CaseStatus,
@@ -16,6 +17,7 @@ import {
   saveActiveUserId,
   saveCases,
 } from './utils/storage';
+import { fetchAiStatus } from './utils/aiClient';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer, type ToastItem } from './components/Toast';
 import { HomeDashboard } from './components/HomeDashboard';
@@ -37,8 +39,9 @@ export default function App() {
   const [casesStatusFilter, setCasesStatusFilter] = useState<string>('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Overlays
+  // Overlays & AI quota state
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [aiQuota, setAiQuota] = useState<AiQuotaStatus | null>(null);
   const [outreachState, setOutreachState] = useState<{
     open: boolean;
     mode: 'request_evidence' | 'contact_platform';
@@ -58,6 +61,18 @@ export default function App() {
   useEffect(() => {
     saveActiveUserId(activeUserId);
   }, [activeUserId]);
+
+  useEffect(() => {
+    let active = true;
+    fetchAiStatus().then((status) => {
+      if (active && status) {
+        setAiQuota(status);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const pushToast = useCallback(
     (message: string, variant: ToastItem['variant'] = 'default') => {
@@ -635,6 +650,8 @@ export default function App() {
                 caseRecord={selectedCase}
                 teamRoster={TEAM_ROSTER}
                 activeUser={activeUser}
+                aiQuota={aiQuota}
+                onQuotaUpdate={setAiQuota}
                 onBack={() => setActiveView('cases')}
                 onReassign={handleReassign}
                 onOpenOutreach={(mode) => setOutreachState({ open: true, mode })}
@@ -674,6 +691,8 @@ export default function App() {
           mode={outreachState.mode}
           caseRecord={selectedCase}
           activeUser={activeUser}
+          aiQuota={aiQuota}
+          onQuotaUpdate={setAiQuota}
           onClose={() => setOutreachState((prev) => ({ ...prev, open: false }))}
           onSend={handleSendOutreach}
         />
@@ -686,6 +705,8 @@ export default function App() {
         cases={cases}
         teamRoster={TEAM_ROSTER}
         activeUser={activeUser}
+        aiQuota={aiQuota}
+        onQuotaUpdate={setAiQuota}
         onSelectCase={handleSelectCase}
       />
 
