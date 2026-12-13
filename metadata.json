@@ -1,0 +1,6 @@
+{
+  "name": "FreePeople",
+  "description": "Internal operations and case management platform for digital user-rights advocacy and SNS moderation disputes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
