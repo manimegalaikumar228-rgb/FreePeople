@@ -384,7 +384,7 @@ export const CaseDetailsView: React.FC<CaseDetailsViewProps> = ({
             </div>
 
             {summaryError && (
-              <div className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              <div className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 break-words overflow-hidden leading-relaxed">
                 {summaryError}
               </div>
             )}

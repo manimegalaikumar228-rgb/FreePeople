@@ -204,7 +204,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                 className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[88%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-line ${
+                  className={`max-w-[88%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-line break-words overflow-hidden ${
                     msg.role === 'user'
                       ? 'bg-slate-900 text-white'
                       : msg.isError

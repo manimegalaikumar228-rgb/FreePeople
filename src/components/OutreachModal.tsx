@@ -140,11 +140,11 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
           {error && (
-            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800 overflow-hidden">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <p className="font-medium">{error}</p>
-                <p className="mt-0.5 text-[11px] text-rose-700">
+              <div className="min-w-0 flex-1 break-words">
+                <p className="font-medium leading-relaxed break-words">{error}</p>
+                <p className="mt-1 text-[11px] text-rose-700">
                   You can retry generation or compose the subject and message manually below.
                 </p>
               </div>
